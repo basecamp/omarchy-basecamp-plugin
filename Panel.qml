@@ -18,6 +18,13 @@ Panel {
   property bool cursorActive: false
   property double nowMs: Date.now()
   property var visibilityService: null
+  property bool settingsOpen: false
+  property bool pendingSettingsOpen: false
+
+  readonly property var clickActionOptions: [
+    { value: "app", label: "Basecamp App" },
+    { value: "browser", label: "Browser" }
+  ]
 
   QtObject {
     id: dummyService
@@ -37,6 +44,7 @@ Panel {
     property string actionStatus: ""
     property string accountFilter: ""
     property string stateFilter: "unread"
+    property string openAction: "app"
     function refresh() {}
     function refreshIfStale() {}
     function openNotification() {}
@@ -167,6 +175,31 @@ Panel {
     close()
   }
 
+  // Settings live on this widget's entry in shell.json; the shell hot-reloads
+  // the file and every instance sees the new value. Applied locally first so
+  // the control updates on the click, and the entry is merged from the current
+  // settings because updateEntryInline replaces it whole.
+  function persistSettings(values) {
+    var entry = { id: root.moduleName }
+    for (var existing in root.settings) if (existing !== "id") entry[existing] = root.settings[existing]
+    for (var key in values) {
+      if (values[key] === undefined) delete entry[key]
+      else entry[key] = values[key]
+    }
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function showSettings(open) {
+    var next = open === true
+    if (settingsOpen === next || pageFlip.running) return
+    pendingSettingsOpen = next
+    accountDropdown.close()
+    openActionDropdown.close()
+    pageFlip.restart()
+  }
+
   function typeColor(type) {
     var value = String(type || "").toLowerCase()
     if (value === "mention") return urgent
@@ -244,14 +277,20 @@ Panel {
 
   onOpenedChanged: {
     syncPanelVisibility()
-    if (opened) {
-      cursorActive = false
-      nowMs = Date.now()
-      if (panelFlick) panelFlick.contentY = 0
-      service.checkSetupRunning()
-      service.refreshIfStale()
-      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    if (!opened) {
+      pageFlip.stop()
+      settingsOpen = false
+      pendingSettingsOpen = false
+      cardRotation.angle = 0
+      return
     }
+    cursorActive = false
+    nowMs = Date.now()
+    if (panelFlick) panelFlick.contentY = 0
+    if (settingsFlick) settingsFlick.contentY = 0
+    service.checkSetupRunning()
+    service.refreshIfStale()
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
   onFilteredNotificationsChanged: ensureSelection()
@@ -320,6 +359,40 @@ Panel {
     }
   }
 
+  SequentialAnimation {
+    id: pageFlip
+
+    NumberAnimation {
+      target: cardRotation
+      property: "angle"
+      from: 0
+      to: 90
+      duration: Style.duration(130)
+      easing.type: Easing.InQuad
+    }
+    ScriptAction {
+      script: {
+        root.settingsOpen = root.pendingSettingsOpen
+        cardRotation.angle = -90
+        if (root.settingsOpen && settingsFlick) settingsFlick.contentY = 0
+      }
+    }
+    NumberAnimation {
+      target: cardRotation
+      property: "angle"
+      from: -90
+      to: 0
+      duration: Style.duration(170)
+      easing.type: Easing.OutQuad
+    }
+    ScriptAction {
+      script: Qt.callLater(function() {
+        if (root.settingsOpen) settingsBackButton.forceActiveFocus()
+        else keyCatcher.forceActiveFocus()
+      })
+    }
+  }
+
   IpcHandler {
     target: root.ipcTarget
     function open(): void { root.open() }
@@ -339,6 +412,7 @@ Panel {
         accounts: service.accountCount,
         notifications: service.notifications.length,
         unread: service.unreadCount,
+        openAction: service.openAction,
         visible: root.filteredNotifications.length,
         stateFilter: root.stateFilter,
         accountFilter: root.accountFilter,
@@ -380,29 +454,46 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(430))
-    contentHeight: panel.fittedContentHeight(fixedContent.implicitHeight + notificationContent.implicitHeight + Style.space(12), Style.space(600))
+    contentHeight: panel.fittedContentHeight(root.settingsOpen
+      ? settingsHeader.implicitHeight + settingsContent.implicitHeight + Style.space(24)
+      : fixedContent.implicitHeight + notificationContent.implicitHeight + Style.space(12), Style.space(600))
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      blocked: accountDropdown.popupOpen
+      blocked: root.settingsOpen || accountDropdown.popupOpen || openActionDropdown.popupOpen
       onMoveRequested: function(dx, dy) {
+        if (root.settingsOpen) return
         if (dx !== 0) root.cycleAccountFilter(dx)
         else if (dy !== 0) root.moveSelection(dy)
       }
-      onActivateRequested: root.activateSelection()
-      onCloseRequested: root.close()
+      onActivateRequested: if (!root.settingsOpen) root.activateSelection()
+      onCloseRequested: {
+        if (root.settingsOpen) root.showSettings(false)
+        else root.close()
+      }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(text) {
+        if (root.settingsOpen) return
         if (text === "r" || text === "R") service.refresh()
         else if (text === "u" || text === "U") root.setStateFilter("unread")
         else if (text === "p" || text === "P") root.setStateFilter("previous")
         else if ((text === "b" || text === "B") && service.bubbledUpCount > 0) root.setStateFilter("bubbled")
       }
 
+      transform: Rotation {
+        id: cardRotation
+        origin.x: keyCatcher.width / 2
+        origin.y: keyCatcher.height / 2
+        axis.x: 0
+        axis.y: 1
+        axis.z: 0
+      }
+
       ColumnLayout {
         id: content
         anchors.fill: parent
+        visible: !root.settingsOpen
         spacing: Style.space(12)
 
         Column {
@@ -426,7 +517,7 @@ Panel {
               id: heroLabels
               anchors.left: heroIcon.right
               anchors.leftMargin: Style.space(14)
-              anchors.right: root.missingCli ? parent.right : refreshButton.left
+              anchors.right: root.missingCli ? parent.right : settingsButton.left
               anchors.rightMargin: root.missingCli ? 0 : Style.space(12)
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(3)
@@ -450,6 +541,19 @@ Panel {
                 font.pixelSize: Style.font.bodySmall
                 elide: Text.ElideRight
               }
+            }
+
+            PanelActionButton {
+              id: settingsButton
+              visible: !root.missingCli
+              anchors.right: refreshButton.left
+              anchors.rightMargin: Style.space(4)
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰒓"
+              tooltipText: "Basecamp settings"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: root.showSettings(true)
             }
 
             BorderSurface {
@@ -928,10 +1032,116 @@ Panel {
               topPadding: Style.space(16)
               bottomPadding: Style.space(18)
             }
+            }
+          }
+        }
+      }
+
+      ColumnLayout {
+        id: settingsPage
+        anchors.fill: parent
+        visible: root.settingsOpen
+        spacing: Style.space(12)
+        Keys.priority: Keys.AfterItem
+        Keys.onEscapePressed: function(event) {
+          root.showSettings(false)
+          event.accepted = true
+        }
+
+        Column {
+          id: settingsHeader
+          Layout.fillWidth: true
+          spacing: Style.space(12)
+
+          Item {
+            width: parent.width
+            implicitHeight: Math.max(settingsBackButton.implicitHeight, settingsLabels.implicitHeight)
+
+            PanelActionButton {
+              id: settingsBackButton
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰁍"
+              tooltipText: "Back to notifications"
+              foreground: root.foreground
+              focusable: true
+              fontFamily: root.fontFamily
+              onClicked: root.showSettings(false)
+            }
+
+            Column {
+              id: settingsLabels
+              anchors.left: settingsBackButton.right
+              anchors.leftMargin: Style.space(10)
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(3)
+
+              Text {
+                text: "SETTINGS"
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.title
+                font.bold: true
+              }
+            }
+          }
+
+          PanelSeparator {
+            foreground: root.foreground
+          }
+        }
+
+        Flickable {
+          id: settingsFlick
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          contentWidth: width
+          contentHeight: settingsContent.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          flickableDirection: Flickable.VerticalFlick
+          interactive: contentHeight > height
+          ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+          Column {
+            id: settingsContent
+            width: settingsFlick.width
+            spacing: Style.space(20)
+
+            Column {
+              width: parent.width
+              spacing: Style.space(6)
+
+              Text {
+                text: "OPEN NOTIFICATIONS IN"
+                textFormat: Text.PlainText
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+
+              PlainTextDropdown {
+                id: openActionDropdown
+                width: parent.width
+                showLabel: false
+                options: root.clickActionOptions
+                foreground: root.foreground
+                background: Color.popups.background
+                accent: Color.accent
+                fontFamily: root.fontFamily
+                onChanged: function(value) {
+                  root.persistSettings({ openAction: value })
+                }
+
+                Binding on value { value: service.openAction }
+              }
+            }
           }
         }
       }
     }
   }
-}
 }
