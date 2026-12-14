@@ -23,7 +23,8 @@
     "defaultSection": "right",
     "defaults": {
       "refreshIntervalSec": 600,
-      "maxPerAccount": 20
+      "maxPerAccount": 20,
+      "openAction": "app"
     },
     "schema": [
       {
@@ -43,6 +44,16 @@
         "max": 50,
         "step": 5,
         "defaultValue": 20
+      },
+      {
+        "key": "openAction",
+        "type": "enum",
+        "label": "Open notifications in",
+        "options": [
+          "app",
+          "browser"
+        ],
+        "defaultValue": "app"
       }
     ]
   }

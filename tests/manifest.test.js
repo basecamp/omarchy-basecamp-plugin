@@ -10,3 +10,12 @@ test("manifest mounts a process-wide service so every bar shares one notificatio
   assert.equal(manifest.entryPoints.service, "Service.qml")
   assert.equal(manifest.entryPoints.barWidget, "Panel.qml")
 })
+
+test("manifest exposes openAction setting defaulting to app", () => {
+  assert.equal(manifest.barWidget.defaults.openAction, "app")
+  const entry = manifest.barWidget.schema.find((item) => item.key === "openAction")
+  assert.ok(entry)
+  assert.equal(entry.type, "enum")
+  assert.deepEqual(entry.options, ["app", "browser"])
+  assert.equal(entry.defaultValue, "app")
+})

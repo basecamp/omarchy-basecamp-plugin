@@ -30,6 +30,7 @@ Item {
 
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 600, 60, 3600)
   readonly property int maxPerAccount: intSetting("maxPerAccount", 20, 5, 50)
+  readonly property string openAction: choiceSetting("openAction", "app", ["app", "browser"])
   readonly property int accountCount: accounts.length
 
   property string accountFilter: ""
@@ -50,6 +51,7 @@ Item {
   property string _actionOutput: ""
   property string _actionError: ""
   property var _partialErrors: []
+  property var openExternalUrl: function(url) { return Qt.openUrlExternally(url) }
 
   function setting(name, fallback) {
     var value = settings ? settings[name] : undefined
@@ -60,6 +62,11 @@ Item {
     var value = parseInt(String(setting(name, fallback)), 10)
     if (!isFinite(value)) value = fallback
     return Math.max(minimum, Math.min(maximum, value))
+  }
+
+  function choiceSetting(name, fallback, choices) {
+    var value = String(setting(name, fallback))
+    return choices.indexOf(value) === -1 ? fallback : value
   }
 
   function conciseError(value, fallback) {
@@ -239,7 +246,11 @@ Item {
 
   function openNotification(item) {
     if (!item) return
-    if (item.url) Qt.openUrlExternally(String(item.url))
+    if (item.url) {
+      var url = String(item.url)
+      if (openAction === "app" && /^https?:\/\//i.test(url)) Quickshell.execDetached(["omarchy-launch-webapp", url])
+      else openExternalUrl(url)
+    }
     if (item.unread) markRead(item)
   }
 

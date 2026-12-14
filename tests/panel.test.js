@@ -47,3 +47,8 @@ test("hovering the bar icon refreshes while left click only toggles", () => {
 test("empty state message remains visible during refresh", () => {
   assert.match(panel, /visible:\s*!root\.needsSetup && root\.filteredNotifications\.length === 0 && service\.lastError === ""/)
 })
+
+test("settings page exposes openAction dropdown matching HEY", () => {
+  assert.match(panel, /id:\s*settingsButton[\s\S]*?visible:\s*!root\.missingCli/)
+  assert.match(panel, /id:\s*openActionDropdown[\s\S]*?root\.persistSettings\(\{\s*openAction:\s*value\s*\}\)/)
+})
