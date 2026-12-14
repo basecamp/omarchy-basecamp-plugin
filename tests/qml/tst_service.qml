@@ -8,6 +8,7 @@ TestCase {
   name: "ServiceActionStatus"
 
   property var service: null
+  property var openedExternalUrls: []
 
   Component {
     id: serviceComponent
@@ -18,6 +19,7 @@ TestCase {
     id: barViewComponent
     QtObject {
       property var service: null
+  property var openedExternalUrls: []
       readonly property int unreadCount: service ? service.unreadCount : -1
       readonly property string accountFilter: service ? service.accountFilter : "missing"
       readonly property string stateFilter: service ? service.stateFilter : "missing"
@@ -26,8 +28,13 @@ TestCase {
 
   function init() {
     Quickshell.resetDetachedCommands()
+    openedExternalUrls = []
     service = serviceComponent.createObject(this)
     verify(service !== null)
+    service.openExternalUrl = function(url) {
+      openedExternalUrls.push(url)
+      return true
+    }
   }
 
   function cleanup() {
@@ -692,6 +699,41 @@ TestCase {
       "omarchy-launch-webapp",
       "https://app.basecamp.com/1/buckets/2/messages/3"
     ])
+    compare(openedExternalUrls.length, 0)
+    compare(service.notifications[0].unread, false)
+  }
+
+  function test_open_notification_opens_browser_when_open_action_is_browser() {
+    var item = {
+      id: "43",
+      accountId: "1",
+      url: "https://app.basecamp.com/1/buckets/2/messages/4",
+      unread: true
+    }
+    service.notifications = [item]
+    service.settings = { openAction: "browser" }
+
+    service.openNotification(item)
+
+    compare(Quickshell.detachedCommands.length, 0)
+    compare(openedExternalUrls, ["https://app.basecamp.com/1/buckets/2/messages/4"])
+    compare(service.notifications[0].unread, false)
+  }
+
+  function test_open_notification_falls_back_to_external_url_for_non_http_links() {
+    var item = {
+      id: "44",
+      accountId: "1",
+      url: "mailto:support@basecamp.com",
+      unread: true
+    }
+    service.notifications = [item]
+    service.settings = { openAction: "app" }
+
+    service.openNotification(item)
+
+    compare(Quickshell.detachedCommands.length, 0)
+    compare(openedExternalUrls, ["mailto:support@basecamp.com"])
     compare(service.notifications[0].unread, false)
   }
 }
