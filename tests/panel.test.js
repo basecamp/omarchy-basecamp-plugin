@@ -47,3 +47,20 @@ test("hovering the bar icon refreshes while left click only toggles", () => {
 test("empty state message remains visible during refresh", () => {
   assert.match(panel, /visible:\s*!root\.needsSetup && root\.filteredNotifications\.length === 0 && service\.lastError === ""/)
 })
+
+test("bar icon uses the bar's effective foreground when there are no unread notifications", () => {
+  const start = panel.indexOf("BarIconButton {")
+  const end = panel.indexOf("\n  KeyboardPanel", start)
+  const button = panel.slice(start, end)
+
+  assert.match(button, /BasecampIcon\s*\{[\s\S]*?color:\s*service\.unreadCount > 0 \? root\.urgent : button\.foreground/)
+  assert.match(panel, /id:\s*heroIcon[\s\S]*?color:\s*root\.foreground/)
+})
+
+test("monochrome SVG icons tint via an alpha-masked Rectangle", () => {
+  for (const filename of ["BasecampIcon.qml", "RefreshIcon.qml"]) {
+    const icon = fs.readFileSync(path.join(__dirname, "..", filename), "utf8")
+    assert.doesNotMatch(icon, /\bcolorization\b/, `${filename} should not use MultiEffect colorization`)
+    assert.match(icon, /Rectangle\s*\{[\s\S]*?anchors\.fill:\s*sourceImage[\s\S]*?color:\s*root\.color[\s\S]*?layer\.enabled:\s*true[\s\S]*?layer\.effect:\s*MultiEffect\s*\{[\s\S]*?maskEnabled:\s*true[\s\S]*?maskSource:\s*sourceImage[\s\S]*?maskThresholdMin:\s*0\.5[\s\S]*?maskSpreadAtMin:\s*1\.0/)
+  }
+})
